@@ -9,6 +9,8 @@ Prototype d’application Windows pour AutoCAD LT 2026 avec un pavé tactile Pre
 - **Déplacement horizontal** : **Maj + défilement horizontal**.
 - Le bouton de la fenêtre permet d’activer ou de désactiver l’application.
 
+Consultez le [guide d’utilisation](docs/USAGE.md) pour l’installation, le dépannage et les limites.
+
 L’application utilise les messages Windows standard de molette. Elle ne capture pas les rapports HID bruts du pavé et ne reproduit pas tous les gestes du trackpad Mac. La rotation de vue n’est pas prise en charge.
 
 ## Compilation sous Windows
