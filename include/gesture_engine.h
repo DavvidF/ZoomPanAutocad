@@ -10,7 +10,7 @@ enum class GestureAction {
 
 struct GestureSample {
     bool autocad_lt_foreground;
-    bool shift_pressed;
+    bool control_pressed;
     bool injected;
     int wheel_delta;
 };
