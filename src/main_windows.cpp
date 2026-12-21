@@ -249,12 +249,14 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
         if (!injected && wheel) {
             const int delta = static_cast<short>(HIWORD(info->mouseData));
             const bool autocad = is_autocad_lt_foreground();
-            const bool control = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+            const bool control = (info->mouseData & MK_CONTROL) != 0;
+            const bool key_control = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             if (autocad) {
                 log_event(
                     "wheel delta=" + std::to_string(delta)
                     + " autocad=1"
-                    + " control=" + (control ? "1" : "0"));
+                    + " control=" + (control ? "1" : "0")
+                    + " key_control=" + (key_control ? "1" : "0"));
             }
 
             const zoompan::GestureSample sample{autocad, control, injected, delta};
