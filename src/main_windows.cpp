@@ -1,0 +1,221 @@
+#include "gesture_engine.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <string>
+
+namespace {
+
+constexpr wchar_t kWindowClass[] = L"ZoomPanAutocadWindow";
+constexpr wchar_t kWindowTitle[] = L"Zoom / Pan AutoCAD LT";
+constexpr int kToggleButtonId = 1001;
+constexpr int kPanPixelsPerNotch = 36;
+constexpr UINT kPanVerticalMessage = WM_APP + 1;
+constexpr UINT kPanHorizontalMessage = WM_APP + 2;
+
+HWND g_window = nullptr;
+HHOOK g_mouse_hook = nullptr;
+bool g_enabled = true;
+
+bool is_autocad_lt_foreground() {
+    const HWND foreground = GetForegroundWindow();
+    if (foreground == nullptr) {
+        return false;
+    }
+
+    DWORD process_id = 0;
+    GetWindowThreadProcessId(foreground, &process_id);
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
+    if (process == nullptr) {
+        return false;
+    }
+
+    wchar_t path[MAX_PATH]{};
+    DWORD size = MAX_PATH;
+    const BOOL succeeded = QueryFullProcessImageNameW(process, 0, path, &size);
+    CloseHandle(process);
+    if (!succeeded) {
+        return false;
+    }
+
+    std::wstring name = path;
+    const std::wstring::size_type separator = name.find_last_of(L"\\/");
+    if (separator != std::wstring::npos) {
+        name = name.substr(separator + 1);
+    }
+
+    return CompareStringOrdinal(name.c_str(), -1, L"acadlt.exe", -1, TRUE) == CSTR_EQUAL;
+}
+
+void send_middle_button(DWORD flags) {
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = flags;
+    SendInput(1, &input, sizeof(input));
+}
+
+int clamp_coordinate(int value, int maximum) {
+    return std::clamp(value, 0, std::max(0, maximum - 1));
+}
+
+void pan_by(int wheel_delta, bool horizontal) {
+    const int distance = zoompan::pan_pixels_for_delta(wheel_delta, kPanPixelsPerNotch);
+    if (distance == 0) {
+        return;
+    }
+
+    POINT start{};
+    if (!GetCursorPos(&start)) {
+        return;
+    }
+
+    POINT target = start;
+    if (horizontal) {
+        target.x = clamp_coordinate(start.x + distance, GetSystemMetrics(SM_CXSCREEN));
+    } else {
+        target.y = clamp_coordinate(start.y - distance, GetSystemMetrics(SM_CYSCREEN));
+    }
+
+    send_middle_button(MOUSEEVENTF_MIDDLEDOWN);
+    constexpr int steps = 8;
+    for (int step = 1; step <= steps; ++step) {
+        const int x = start.x + (target.x - start.x) * step / steps;
+        const int y = start.y + (target.y - start.y) * step / steps;
+        SetCursorPos(x, y);
+        Sleep(1);
+    }
+    send_middle_button(MOUSEEVENTF_MIDDLEUP);
+}
+
+LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
+    if (code == HC_ACTION && g_enabled && g_window != nullptr) {
+        const auto* info = reinterpret_cast<MSLLHOOKSTRUCT*>(l_param);
+        const bool injected = (info->flags & LLMHF_INJECTED) != 0;
+        const bool wheel = info->message == WM_MOUSEWHEEL || info->message == WM_MOUSEHWHEEL;
+
+        if (!injected && wheel) {
+            const int delta = static_cast<short>(HIWORD(info->mouseData));
+            const zoompan::GestureSample sample{
+                is_autocad_lt_foreground(),
+                (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0,
+                injected,
+                delta,
+            };
+
+            if (zoompan::classify_gesture(sample) == zoompan::GestureAction::Pan) {
+                const UINT message = info->message == WM_MOUSEWHEEL
+                    ? kPanVerticalMessage
+                    : kPanHorizontalMessage;
+                PostMessage(g_window, message, 0, static_cast<LPARAM>(delta));
+                return 1;
+            }
+        }
+    }
+
+    return CallNextHookEx(g_mouse_hook, code, w_param, l_param);
+}
+
+LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
+    switch (message) {
+    case WM_CREATE: {
+        CreateWindowW(
+            L"BUTTON",
+            L"Désactiver",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            10,
+            10,
+            180,
+            30,
+            window,
+            reinterpret_cast<HMENU>(kToggleButtonId),
+            nullptr,
+            nullptr);
+        CreateWindowW(
+            L"STATIC",
+            L"Zoom : défilement à deux doigts. Pan : Maj + défilement.",
+            WS_CHILD | WS_VISIBLE,
+            10,
+            50,
+            420,
+            30,
+            window,
+            nullptr,
+            nullptr,
+            nullptr);
+        return 0;
+    }
+    case WM_COMMAND:
+        if (LOWORD(w_param) == kToggleButtonId) {
+            g_enabled = !g_enabled;
+            SetWindowTextW(GetDlgItem(window, kToggleButtonId), g_enabled ? L"Désactiver" : L"Activer");
+            return 0;
+        }
+        break;
+    case kPanVerticalMessage:
+        pan_by(static_cast<int>(l_param), false);
+        return 0;
+    case kPanHorizontalMessage:
+        pan_by(static_cast<int>(l_param), true);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    default:
+        break;
+    }
+
+    return DefWindowProc(window, message, w_param, l_param);
+}
+
+}
+
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
+    WNDCLASSEXW window_class{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.lpfnWndProc = window_proc;
+    window_class.hInstance = instance;
+    window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    window_class.lpszClassName = kWindowClass;
+
+    if (RegisterClassExW(&window_class) == 0) {
+        return 1;
+    }
+
+    g_window = CreateWindowExW(
+        0,
+        kWindowClass,
+        kWindowTitle,
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        460,
+        120,
+        nullptr,
+        nullptr,
+        instance,
+        nullptr);
+    if (g_window == nullptr) {
+        return 1;
+    }
+
+    g_mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, mouse_hook, instance, 0);
+    if (g_mouse_hook == nullptr) {
+        DestroyWindow(g_window);
+        return 1;
+    }
+
+    ShowWindow(g_window, show_command);
+    UpdateWindow(g_window);
+
+    MSG message{};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    UnhookWindowsHookEx(g_mouse_hook);
+    g_mouse_hook = nullptr;
+    g_window = nullptr;
+    return static_cast<int>(message.wParam);
+}
