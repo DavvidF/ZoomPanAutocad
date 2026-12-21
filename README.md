@@ -11,6 +11,7 @@ Prototype d’application Windows pour AutoCAD LT 2026 avec un pavé tactile Pre
 - L’application ne simule pas la touche Ctrl ; les événements Ctrl du pincement sont générés nativement par Windows.
 - Le curseur physique reste immobile pendant le déplacement à deux doigts.
 - La fenêtre affiche le bouton **Desactiver/Activer** et le statut **Statut : Actif/Inactif**.
+- Un bouton **Desactiver logs/Activer logs** permet de désactiver ou réactiver l’écriture du journal.
 
 Consultez le [guide d’utilisation](docs/USAGE.md) pour l’installation, le dépannage et les limites.
 

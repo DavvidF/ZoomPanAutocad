@@ -10,6 +10,7 @@ namespace {
 constexpr wchar_t kWindowClass[] = L"ZoomPanAutocadWindow";
 constexpr wchar_t kWindowTitle[] = L"Zoom Pan Autocad";
 constexpr int kToggleButtonId = 1001;
+constexpr int kLogsButtonId = 1002;
 constexpr int kPanPixelsPerNotch = 36;
 constexpr int kPanMaxStep = 40;
 constexpr int kPanIdleTicks = 10;
@@ -24,11 +25,13 @@ constexpr DWORD kTouchpadContextMs = 500;
 HWND g_window = nullptr;
 HWND g_toggle_button = nullptr;
 HWND g_status_text = nullptr;
+HWND g_logs_button = nullptr;
 HWND g_autocad_window = nullptr;
 HWND g_pan_target = nullptr;
 HHOOK g_mouse_hook = nullptr;
 HHOOK g_keyboard_hook = nullptr;
 bool g_enabled = true;
+bool g_logs_enabled = true;
 bool g_ctrl_down = false;
 bool g_ctrl_synthetic = false;
 DWORD g_ctrl_down_time = 0;
@@ -41,6 +44,10 @@ int g_pan_acc_y = 0;
 POINT g_pan_cursor{};
 
 void log_event(const std::string& text) {
+    if (!g_logs_enabled) {
+        return;
+    }
+
     wchar_t temp_path[MAX_PATH]{};
     const DWORD length = GetTempPathW(MAX_PATH, temp_path);
     if (length == 0 || length >= MAX_PATH) {
@@ -341,6 +348,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
     switch (message) {
     case WM_CREATE: {
+        SetWindowTextW(window, kWindowTitle);
         g_toggle_button = CreateWindowW(
             L"BUTTON",
             L"Desactiver",
@@ -351,6 +359,18 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
             30,
             window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kToggleButtonId)),
+            nullptr,
+            nullptr);
+        g_logs_button = CreateWindowW(
+            L"BUTTON",
+            L"Desactiver logs",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            200,
+            10,
+            180,
+            30,
+            window,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLogsButtonId)),
             nullptr,
             nullptr);
         CreateWindowW(
@@ -390,6 +410,13 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
             }
             if (g_status_text != nullptr) {
                 SetWindowTextW(g_status_text, g_enabled ? L"Statut : Actif" : L"Statut : Inactif");
+            }
+            return 0;
+        }
+        if (LOWORD(w_param) == kLogsButtonId) {
+            g_logs_enabled = !g_logs_enabled;
+            if (g_logs_button != nullptr) {
+                SetWindowTextW(g_logs_button, g_logs_enabled ? L"Desactiver logs" : L"Activer logs");
             }
             return 0;
         }
@@ -446,7 +473,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        460,
+        520,
         150,
         nullptr,
         nullptr,
@@ -455,6 +482,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
     if (g_window == nullptr) {
         return 1;
     }
+    SetWindowTextW(g_window, kWindowTitle);
 
     g_mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, mouse_hook, instance, 0);
     if (g_mouse_hook == nullptr) {

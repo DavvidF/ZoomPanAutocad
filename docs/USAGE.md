@@ -21,6 +21,8 @@ Avec une souris physique, **Ctrl + molette** zoome et **molette seule** déplace
 
 Le bouton permet de passer de **Desactiver** à **Activer**, et le statut affiche **Statut : Actif** ou **Statut : Inactif**.
 
+Le bouton **Desactiver logs/Activer logs** permet de désactiver ou de réactiver l’écriture de `ZoomPanAutocad.log`.
+
 ## Démarrage automatique
 
 Après compilation, exécuter depuis PowerShell :
