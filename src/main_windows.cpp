@@ -49,14 +49,13 @@ void log_event(const std::string& text) {
     CloseHandle(file);
 }
 
-bool is_autocad_lt_foreground() {
-    const HWND foreground = GetForegroundWindow();
-    if (foreground == nullptr) {
+bool is_autocad_window(HWND window) {
+    if (window == nullptr) {
         return false;
     }
 
     DWORD process_id = 0;
-    GetWindowThreadProcessId(foreground, &process_id);
+    GetWindowThreadProcessId(window, &process_id);
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
     if (process == nullptr) {
         return false;
@@ -76,15 +75,36 @@ bool is_autocad_lt_foreground() {
         name = name.substr(separator + 1);
     }
 
-    if (CompareStringOrdinal(name.c_str(), -1, L"acadlt.exe", -1, TRUE) == CSTR_EQUAL) {
-        g_autocad_window = foreground;
-        return true;
+    return CompareStringOrdinal(name.c_str(), -1, L"acadlt.exe", -1, TRUE) == CSTR_EQUAL;
+}
+
+bool is_autocad_lt_foreground() {
+    const HWND foreground = GetForegroundWindow();
+    if (!is_autocad_window(foreground)) {
+        return false;
     }
-    return false;
+
+    g_autocad_window = foreground;
+    return true;
 }
 
 bool autocad_window_valid() {
     return g_autocad_window != nullptr && IsWindow(g_autocad_window);
+}
+
+HWND autocad_window_at_cursor(POINT& cursor) {
+    if (!GetCursorPos(&cursor)) {
+        return nullptr;
+    }
+
+    const HWND under_cursor = WindowFromPoint(cursor);
+    if (is_autocad_window(under_cursor)) {
+        return under_cursor;
+    }
+    if (autocad_window_valid()) {
+        return g_autocad_window;
+    }
+    return nullptr;
 }
 
 LPARAM point_to_lparam(const POINT& point) {
@@ -100,19 +120,19 @@ void zoom_by(int wheel_delta) {
     if (wheel_delta == 0) {
         return;
     }
-    if (!autocad_window_valid()) {
+
+    POINT cursor{};
+    const HWND target_window = autocad_window_at_cursor(cursor);
+    if (target_window == nullptr) {
         log_event("autocad window unavailable for zoom");
         return;
     }
 
-    POINT cursor{};
-    if (!GetCursorPos(&cursor)) {
-        return;
-    }
-
     const WPARAM wheel_data = MAKEWPARAM(0, static_cast<WORD>(wheel_delta));
-    SendMessage(g_autocad_window, WM_MOUSEWHEEL, wheel_data, point_to_lparam(cursor));
-    log_event("zoom message sent delta=" + std::to_string(wheel_delta));
+    SendMessage(target_window, WM_MOUSEWHEEL, wheel_data, point_to_lparam(cursor));
+    log_event(
+        "zoom message sent target=" + std::to_string(reinterpret_cast<ULONG_PTR>(target_window))
+        + " delta=" + std::to_string(wheel_delta));
 }
 
 void pan_by(int wheel_delta, bool horizontal) {
@@ -121,13 +141,11 @@ void pan_by(int wheel_delta, bool horizontal) {
     if (distance == 0) {
         return;
     }
-    if (!autocad_window_valid()) {
-        log_event("autocad window unavailable for pan");
-        return;
-    }
 
     POINT start{};
-    if (!GetCursorPos(&start)) {
+    const HWND target_window = autocad_window_at_cursor(start);
+    if (target_window == nullptr) {
+        log_event("autocad window unavailable for pan");
         return;
     }
 
@@ -138,18 +156,18 @@ void pan_by(int wheel_delta, bool horizontal) {
         target.y = clamp_coordinate(start.y - distance, GetSystemMetrics(SM_CYSCREEN));
     }
 
-    SendMessage(g_autocad_window, WM_MBUTTONDOWN, MK_MBUTTON, point_to_lparam(start));
+    SendMessage(target_window, WM_MBUTTONDOWN, MK_MBUTTON, point_to_lparam(start));
     constexpr int steps = 12;
     for (int step = 1; step <= steps; ++step) {
         const POINT point{
             start.x + (target.x - start.x) * step / steps,
             start.y + (target.y - start.y) * step / steps,
         };
-        SendMessage(g_autocad_window, WM_MOUSEMOVE, MK_MBUTTON, point_to_lparam(point));
+        SendMessage(target_window, WM_MOUSEMOVE, MK_MBUTTON, point_to_lparam(point));
         Sleep(2);
     }
-    SendMessage(g_autocad_window, WM_MBUTTONUP, 0, point_to_lparam(target));
-    log_event("pan messages sent");
+    SendMessage(target_window, WM_MBUTTONUP, 0, point_to_lparam(target));
+    log_event("pan messages sent target=" + std::to_string(reinterpret_cast<ULONG_PTR>(target_window)));
 }
 
 LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
