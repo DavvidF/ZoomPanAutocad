@@ -19,6 +19,7 @@ constexpr UINT kZoomMessage = WM_APP + 2;
 constexpr UINT_PTR kPanTimerId = 1;
 constexpr UINT_PTR kCtrlTimerId = 2;
 constexpr DWORD kSyntheticCtrlTimeoutMs = 1000;
+constexpr DWORD kTouchpadContextMs = 500;
 
 HWND g_window = nullptr;
 HWND g_toggle_button = nullptr;
@@ -28,9 +29,10 @@ HWND g_pan_target = nullptr;
 HHOOK g_mouse_hook = nullptr;
 HHOOK g_keyboard_hook = nullptr;
 bool g_enabled = true;
-bool g_synthetic_ctrl_down = false;
-bool g_physical_ctrl_down = false;
-DWORD g_synthetic_ctrl_time = 0;
+bool g_ctrl_down = false;
+bool g_ctrl_synthetic = false;
+DWORD g_ctrl_down_time = 0;
+DWORD g_last_pan_event_time = 0;
 bool g_log_initialized = false;
 bool g_pan_active = false;
 int g_pan_idle_ticks = 0;
@@ -255,19 +257,21 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM w_param, LPARAM l_param) {
             const bool up = w_param == WM_KEYUP || w_param == WM_SYSKEYUP;
             const bool injected = (info->flags & LLKHF_INJECTED) != 0;
             if (down) {
-                if (injected) {
-                    g_synthetic_ctrl_down = true;
-                    g_synthetic_ctrl_time = GetTickCount();
-                } else {
-                    g_physical_ctrl_down = true;
+                const DWORD now = GetTickCount();
+                const bool touchpad_context = g_last_pan_event_time != 0
+                    && now - g_last_pan_event_time < kTouchpadContextMs;
+                g_ctrl_down = true;
+                g_ctrl_synthetic = injected || touchpad_context;
+                g_ctrl_down_time = now;
+                log_event(
+                    std::string("ctrl down synthetic=") + (g_ctrl_synthetic ? "1" : "0")
+                    + " injected=" + (injected ? "1" : "0"));
+                if (g_ctrl_synthetic && g_pan_active && g_window != nullptr) {
+                    PostMessage(g_window, kZoomMessage, 0, 0);
                 }
-                log_event(std::string("ctrl down injected=") + (injected ? "1" : "0"));
             } else if (up) {
-                if (injected) {
-                    g_synthetic_ctrl_down = false;
-                } else {
-                    g_physical_ctrl_down = false;
-                }
+                g_ctrl_down = false;
+                g_ctrl_synthetic = false;
                 log_event(std::string("ctrl up injected=") + (injected ? "1" : "0"));
             }
         }
@@ -277,12 +281,12 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM w_param, LPARAM l_param) {
 }
 
 void on_ctrl_timer() {
-    if (!g_synthetic_ctrl_down || g_physical_ctrl_down) {
+    if (!g_ctrl_down || !g_ctrl_synthetic) {
         return;
     }
 
     const DWORD now = GetTickCount();
-    if (now - g_synthetic_ctrl_time < kSyntheticCtrlTimeoutMs) {
+    if (now - g_ctrl_down_time < kSyntheticCtrlTimeoutMs) {
         return;
     }
 
@@ -291,7 +295,8 @@ void on_ctrl_timer() {
     input.ki.wVk = VK_CONTROL;
     input.ki.dwFlags = KEYEVENTF_KEYUP;
     if (SendInput(1, &input, sizeof(input)) == 1) {
-        g_synthetic_ctrl_down = false;
+        g_ctrl_down = false;
+        g_ctrl_synthetic = false;
         log_event("synthetic ctrl released");
     } else {
         log_event("synthetic ctrl release failed");
@@ -307,7 +312,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
         if (!injected && wheel) {
             const int delta = static_cast<short>(HIWORD(info->mouseData));
             const bool autocad = is_autocad_lt_foreground();
-            const bool control = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+            const bool control = g_ctrl_down;
             if (autocad) {
                 log_event(
                     "wheel delta=" + std::to_string(delta)
@@ -318,6 +323,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
             const zoompan::GestureSample sample{autocad, control, injected, delta};
             const zoompan::GestureAction action = zoompan::classify_gesture(sample);
             if (action == zoompan::GestureAction::Pan) {
+                g_last_pan_event_time = GetTickCount();
                 log_event("pan requested");
                 PostMessage(g_window, kPanMessage, w_param == WM_MOUSEHWHEEL ? 1 : 0, static_cast<LPARAM>(delta));
                 return 1;
@@ -419,7 +425,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
 }
 
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
-    g_physical_ctrl_down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    g_ctrl_down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    g_ctrl_synthetic = false;
 
     WNDCLASSEXW window_class{};
     window_class.cbSize = sizeof(window_class);
