@@ -19,6 +19,7 @@ HWND g_window = nullptr;
 HWND g_autocad_window = nullptr;
 HHOOK g_mouse_hook = nullptr;
 bool g_enabled = true;
+bool g_log_initialized = false;
 
 void log_event(const std::string& text) {
     wchar_t temp_path[MAX_PATH]{};
@@ -28,17 +29,19 @@ void log_event(const std::string& text) {
     }
 
     const std::wstring path = std::wstring(temp_path) + L"ZoomPanAutocad.log";
+    const DWORD disposition = g_log_initialized ? OPEN_ALWAYS : CREATE_ALWAYS;
     HANDLE file = CreateFileW(
         path.c_str(),
         FILE_APPEND_DATA,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr,
-        OPEN_ALWAYS,
+        disposition,
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }
+    g_log_initialized = true;
 
     const std::string line = text + "\r\n";
     DWORD written = 0;
@@ -81,9 +84,7 @@ bool is_autocad_lt_foreground() {
 }
 
 bool autocad_window_valid() {
-    return g_autocad_window != nullptr
-        && IsWindow(g_autocad_window)
-        && GetForegroundWindow() == g_autocad_window;
+    return g_autocad_window != nullptr && IsWindow(g_autocad_window);
 }
 
 LPARAM point_to_lparam(const POINT& point) {
@@ -96,7 +97,11 @@ int clamp_coordinate(int value, int maximum) {
 }
 
 void zoom_by(int wheel_delta) {
-    if (wheel_delta == 0 || !autocad_window_valid()) {
+    if (wheel_delta == 0) {
+        return;
+    }
+    if (!autocad_window_valid()) {
+        log_event("autocad window unavailable for zoom");
         return;
     }
 
@@ -113,7 +118,11 @@ void zoom_by(int wheel_delta) {
 void pan_by(int wheel_delta, bool horizontal) {
     const int distance = zoompan::pan_pixels_for_delta(wheel_delta, kPanPixelsPerNotch);
     log_event("pan distance=" + std::to_string(distance) + " horizontal=" + (horizontal ? "1" : "0"));
-    if (distance == 0 || !autocad_window_valid()) {
+    if (distance == 0) {
+        return;
+    }
+    if (!autocad_window_valid()) {
+        log_event("autocad window unavailable for pan");
         return;
     }
 
@@ -153,10 +162,12 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
             const int delta = static_cast<short>(HIWORD(info->mouseData));
             const bool autocad = is_autocad_lt_foreground();
             const bool control = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-            log_event(
-                "wheel delta=" + std::to_string(delta)
-                + " autocad=" + (autocad ? "1" : "0")
-                + " control=" + (control ? "1" : "0"));
+            if (autocad) {
+                log_event(
+                    "wheel delta=" + std::to_string(delta)
+                    + " autocad=1"
+                    + " control=" + (control ? "1" : "0"));
+            }
 
             const zoompan::GestureSample sample{autocad, control, injected, delta};
             const zoompan::GestureAction action = zoompan::classify_gesture(sample);
