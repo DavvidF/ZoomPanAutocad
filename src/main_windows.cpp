@@ -120,31 +120,14 @@ LPARAM point_to_lparam(const POINT& point) {
     return MAKELPARAM(point.x, point.y);
 }
 
-int clamp_coordinate(int value, int maximum) {
-    const int upper = maximum > 0 ? maximum - 1 : 0;
-    return std::clamp(value, 0, upper);
-}
-
-void send_middle_button(DWORD flags) {
-    INPUT input{};
-    input.type = INPUT_MOUSE;
-    input.mi.dwFlags = flags;
-    SendInput(1, &input, sizeof(input));
-}
-
-void send_absolute_mouse_move(const POINT& point) {
-    const int width = GetSystemMetrics(SM_CXSCREEN);
-    const int height = GetSystemMetrics(SM_CYSCREEN);
-    if (width <= 0 || height <= 0) {
+void clamp_to_window(HWND window, POINT& point) {
+    RECT rect{};
+    if (!GetWindowRect(window, &rect) || rect.right <= rect.left || rect.bottom <= rect.top) {
         return;
     }
 
-    INPUT input{};
-    input.type = INPUT_MOUSE;
-    input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
-    input.mi.dx = static_cast<LONG>(static_cast<long long>(point.x) * 65535 / width);
-    input.mi.dy = static_cast<LONG>(static_cast<long long>(point.y) * 65535 / height);
-    SendInput(1, &input, sizeof(input));
+    point.x = std::clamp(point.x, rect.left, rect.right - 1);
+    point.y = std::clamp(point.y, rect.top, rect.bottom - 1);
 }
 
 void end_pan_session() {
@@ -153,7 +136,7 @@ void end_pan_session() {
     }
 
     if (g_pan_target != nullptr && IsWindow(g_pan_target)) {
-        send_middle_button(MOUSEEVENTF_MIDDLEUP);
+        SendMessage(g_pan_target, WM_MBUTTONUP, 0, point_to_lparam(g_pan_cursor));
     }
 
     g_pan_active = false;
@@ -184,7 +167,7 @@ void start_pan_session() {
     g_pan_idle_ticks = 0;
     g_pan_acc_x = 0;
     g_pan_acc_y = 0;
-    send_middle_button(MOUSEEVENTF_MIDDLEDOWN);
+    SendMessage(g_pan_target, WM_MBUTTONDOWN, MK_MBUTTON, point_to_lparam(cursor));
 
     if (g_window == nullptr || SetTimer(g_window, kPanTimerId, 16, nullptr) == 0) {
         end_pan_session();
@@ -225,15 +208,16 @@ void process_pan_accumulators() {
 
     if (dx != 0) {
         g_pan_acc_x -= dx * 120 / kPanPixelsPerNotch;
-        g_pan_cursor.x = clamp_coordinate(g_pan_cursor.x + dx, GetSystemMetrics(SM_CXSCREEN));
+        g_pan_cursor.x += dx;
     }
     if (dy != 0) {
         g_pan_acc_y += dy * 120 / kPanPixelsPerNotch;
-        g_pan_cursor.y = clamp_coordinate(g_pan_cursor.y + dy, GetSystemMetrics(SM_CYSCREEN));
+        g_pan_cursor.y += dy;
     }
 
     if (dx != 0 || dy != 0) {
-        send_absolute_mouse_move(g_pan_cursor);
+        clamp_to_window(g_pan_target, g_pan_cursor);
+        SendMessage(g_pan_target, WM_MOUSEMOVE, MK_MBUTTON, point_to_lparam(g_pan_cursor));
     }
 }
 

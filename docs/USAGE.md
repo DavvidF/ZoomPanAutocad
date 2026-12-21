@@ -16,7 +16,7 @@
    - **Zoom** : pincer à deux doigts, équivalent à **Ctrl + molette**.
    - **Déplacement** : glisser ou défiler à deux doigts sans **Maj** ni **Ctrl**, équivalent à **molette seule**.
 
-Avec une souris physique, **Ctrl + molette** zoome et **molette seule** déplace la vue.
+Avec une souris physique, **Ctrl + molette** zoome et **molette seule** déplace la vue. Le curseur physique reste immobile pendant le déplacement à deux doigts.
 
 ## Dépannage
 

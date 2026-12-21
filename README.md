@@ -7,6 +7,7 @@ Prototype d’application Windows pour AutoCAD LT 2026 avec un pavé tactile Pre
 - **Zoom** : pincer à deux doigts, équivalent à **Ctrl + molette**.
 - **Déplacement** : glisser ou défiler à deux doigts sans modificateur, équivalent à **molette seule**.
 - Avec une souris physique : **Ctrl + molette** pour le zoom et **molette seule** pour le déplacement.
+- Le curseur physique reste immobile pendant le déplacement à deux doigts.
 - Le bouton de la fenêtre permet d’activer ou de désactiver l’application.
 
 Consultez le [guide d’utilisation](docs/USAGE.md) pour l’installation, le dépannage et les limites.
