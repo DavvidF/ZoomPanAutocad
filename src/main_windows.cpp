@@ -17,6 +17,8 @@ constexpr int kPanAccumulatorLimit = 100000;
 constexpr UINT kPanMessage = WM_APP + 1;
 constexpr UINT kZoomMessage = WM_APP + 2;
 constexpr UINT_PTR kPanTimerId = 1;
+constexpr UINT_PTR kCtrlTimerId = 2;
+constexpr DWORD kSyntheticCtrlTimeoutMs = 1000;
 
 HWND g_window = nullptr;
 HWND g_toggle_button = nullptr;
@@ -24,7 +26,11 @@ HWND g_status_text = nullptr;
 HWND g_autocad_window = nullptr;
 HWND g_pan_target = nullptr;
 HHOOK g_mouse_hook = nullptr;
+HHOOK g_keyboard_hook = nullptr;
 bool g_enabled = true;
+bool g_synthetic_ctrl_down = false;
+bool g_physical_ctrl_down = false;
+DWORD g_synthetic_ctrl_time = 0;
 bool g_log_initialized = false;
 bool g_pan_active = false;
 int g_pan_idle_ticks = 0;
@@ -240,6 +246,58 @@ void on_pan_timer() {
     ++g_pan_idle_ticks;
 }
 
+LRESULT CALLBACK keyboard_hook(int code, WPARAM w_param, LPARAM l_param) {
+    if (code == HC_ACTION) {
+        const auto* info = reinterpret_cast<KBDLLHOOKSTRUCT*>(l_param);
+        const bool ctrl_key = info->vkCode == VK_CONTROL || info->vkCode == VK_LCONTROL || info->vkCode == VK_RCONTROL;
+        if (ctrl_key) {
+            const bool down = w_param == WM_KEYDOWN || w_param == WM_SYSKEYDOWN;
+            const bool up = w_param == WM_KEYUP || w_param == WM_SYSKEYUP;
+            const bool injected = (info->flags & LLKHF_INJECTED) != 0;
+            if (down) {
+                if (injected) {
+                    g_synthetic_ctrl_down = true;
+                    g_synthetic_ctrl_time = GetTickCount();
+                } else {
+                    g_physical_ctrl_down = true;
+                }
+                log_event(std::string("ctrl down injected=") + (injected ? "1" : "0"));
+            } else if (up) {
+                if (injected) {
+                    g_synthetic_ctrl_down = false;
+                } else {
+                    g_physical_ctrl_down = false;
+                }
+                log_event(std::string("ctrl up injected=") + (injected ? "1" : "0"));
+            }
+        }
+    }
+
+    return CallNextHookEx(g_keyboard_hook, code, w_param, l_param);
+}
+
+void on_ctrl_timer() {
+    if (!g_synthetic_ctrl_down || g_physical_ctrl_down) {
+        return;
+    }
+
+    const DWORD now = GetTickCount();
+    if (now - g_synthetic_ctrl_time < kSyntheticCtrlTimeoutMs) {
+        return;
+    }
+
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = VK_CONTROL;
+    input.ki.dwFlags = KEYEVENTF_KEYUP;
+    if (SendInput(1, &input, sizeof(input)) == 1) {
+        g_synthetic_ctrl_down = false;
+        log_event("synthetic ctrl released");
+    } else {
+        log_event("synthetic ctrl release failed");
+    }
+}
+
 LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
     if (code == HC_ACTION && g_enabled && g_window != nullptr) {
         const auto* info = reinterpret_cast<MSLLHOOKSTRUCT*>(l_param);
@@ -341,8 +399,13 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
             on_pan_timer();
             return 0;
         }
+        if (w_param == kCtrlTimerId) {
+            on_ctrl_timer();
+            return 0;
+        }
         break;
     case WM_DESTROY:
+        KillTimer(window, kCtrlTimerId);
         end_pan_session();
         PostQuitMessage(0);
         return 0;
@@ -356,6 +419,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
 }
 
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
+    g_physical_ctrl_down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+
     WNDCLASSEXW window_class{};
     window_class.cbSize = sizeof(window_class);
     window_class.lpfnWndProc = window_proc;
@@ -389,6 +454,23 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
         DestroyWindow(g_window);
         return 1;
     }
+
+    g_keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook, instance, 0);
+    if (g_keyboard_hook == nullptr) {
+        UnhookWindowsHookEx(g_mouse_hook);
+        g_mouse_hook = nullptr;
+        DestroyWindow(g_window);
+        return 1;
+    }
+
+    if (SetTimer(g_window, kCtrlTimerId, 100, nullptr) == 0) {
+        UnhookWindowsHookEx(g_keyboard_hook);
+        g_keyboard_hook = nullptr;
+        UnhookWindowsHookEx(g_mouse_hook);
+        g_mouse_hook = nullptr;
+        DestroyWindow(g_window);
+        return 1;
+    }
     log_event("hook installed");
 
     ShowWindow(g_window, show_command);
@@ -401,6 +483,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
     }
 
     end_pan_session();
+    KillTimer(g_window, kCtrlTimerId);
+    UnhookWindowsHookEx(g_keyboard_hook);
+    g_keyboard_hook = nullptr;
     UnhookWindowsHookEx(g_mouse_hook);
     g_mouse_hook = nullptr;
     g_window = nullptr;
