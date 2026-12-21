@@ -25,8 +25,8 @@ int main() {
     assert(pan_pixels_for_delta(120, 0) == 0);
     assert(pan_pixels_for_delta(120, -36) == 0);
     assert(pan_pixels_for_delta(240, 36) == 72);
-    assert(pan_pixels_for_delta(1, 36) == 1);
-    assert(pan_pixels_for_delta(-1, 36) == -1);
+    assert(pan_pixels_for_delta(1, 36) == 0);
+    assert(pan_pixels_for_delta(-1, 36) == 0);
     assert(pan_pixels_for_delta(0, 36) == 0);
 
     std::cout << "All gesture engine tests passed\n";

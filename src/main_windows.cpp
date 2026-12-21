@@ -11,15 +11,24 @@ constexpr wchar_t kWindowClass[] = L"ZoomPanAutocadWindow";
 constexpr wchar_t kWindowTitle[] = L"Zoom / Pan AutoCAD LT";
 constexpr int kToggleButtonId = 1001;
 constexpr int kPanPixelsPerNotch = 36;
-constexpr UINT kPanVerticalMessage = WM_APP + 1;
-constexpr UINT kPanHorizontalMessage = WM_APP + 2;
-constexpr UINT kZoomMessage = WM_APP + 3;
+constexpr int kPanMaxStep = 40;
+constexpr int kPanIdleTicks = 10;
+constexpr int kPanAccumulatorLimit = 100000;
+constexpr UINT kPanMessage = WM_APP + 1;
+constexpr UINT kZoomMessage = WM_APP + 2;
+constexpr UINT_PTR kPanTimerId = 1;
 
 HWND g_window = nullptr;
 HWND g_autocad_window = nullptr;
+HWND g_pan_target = nullptr;
 HHOOK g_mouse_hook = nullptr;
 bool g_enabled = true;
 bool g_log_initialized = false;
+bool g_pan_active = false;
+int g_pan_idle_ticks = 0;
+int g_pan_acc_x = 0;
+int g_pan_acc_y = 0;
+POINT g_pan_cursor{};
 
 void log_event(const std::string& text) {
     wchar_t temp_path[MAX_PATH]{};
@@ -116,6 +125,135 @@ int clamp_coordinate(int value, int maximum) {
     return std::clamp(value, 0, upper);
 }
 
+void send_middle_button(DWORD flags) {
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = flags;
+    SendInput(1, &input, sizeof(input));
+}
+
+void send_absolute_mouse_move(const POINT& point) {
+    const int width = GetSystemMetrics(SM_CXSCREEN);
+    const int height = GetSystemMetrics(SM_CYSCREEN);
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+    input.mi.dx = static_cast<LONG>(static_cast<long long>(point.x) * 65535 / width);
+    input.mi.dy = static_cast<LONG>(static_cast<long long>(point.y) * 65535 / height);
+    SendInput(1, &input, sizeof(input));
+}
+
+void end_pan_session() {
+    if (!g_pan_active) {
+        return;
+    }
+
+    if (g_pan_target != nullptr && IsWindow(g_pan_target)) {
+        send_middle_button(MOUSEEVENTF_MIDDLEUP);
+    }
+
+    g_pan_active = false;
+    g_pan_target = nullptr;
+    g_pan_acc_x = 0;
+    g_pan_acc_y = 0;
+    if (g_window != nullptr) {
+        KillTimer(g_window, kPanTimerId);
+    }
+    log_event("pan session ended");
+}
+
+void start_pan_session() {
+    if (g_pan_active) {
+        return;
+    }
+
+    POINT cursor{};
+    const HWND target = autocad_window_at_cursor(cursor);
+    if (target == nullptr) {
+        log_event("pan target unavailable");
+        return;
+    }
+
+    g_pan_target = target;
+    g_pan_cursor = cursor;
+    g_pan_active = true;
+    g_pan_idle_ticks = 0;
+    g_pan_acc_x = 0;
+    g_pan_acc_y = 0;
+    send_middle_button(MOUSEEVENTF_MIDDLEDOWN);
+
+    if (g_window == nullptr || SetTimer(g_window, kPanTimerId, 16, nullptr) == 0) {
+        end_pan_session();
+        return;
+    }
+    log_event("pan session started");
+}
+
+void queue_pan(int delta, bool horizontal) {
+    if (!g_enabled || delta == 0) {
+        return;
+    }
+
+    if (!g_pan_active) {
+        start_pan_session();
+    }
+    if (!g_pan_active) {
+        return;
+    }
+
+    if (horizontal) {
+        g_pan_acc_x = std::clamp(g_pan_acc_x + delta, -kPanAccumulatorLimit, kPanAccumulatorLimit);
+    } else {
+        g_pan_acc_y = std::clamp(g_pan_acc_y + delta, -kPanAccumulatorLimit, kPanAccumulatorLimit);
+    }
+    g_pan_idle_ticks = 0;
+}
+
+void process_pan_accumulators() {
+    if (!g_pan_active || g_pan_target == nullptr || !IsWindow(g_pan_target)) {
+        return;
+    }
+
+    const int pixels_x = zoompan::pan_pixels_for_delta(g_pan_acc_x, kPanPixelsPerNotch);
+    const int pixels_y = zoompan::pan_pixels_for_delta(g_pan_acc_y, kPanPixelsPerNotch);
+    const int dx = std::clamp(pixels_x, -kPanMaxStep, kPanMaxStep);
+    const int dy = std::clamp(-pixels_y, -kPanMaxStep, kPanMaxStep);
+
+    if (dx != 0) {
+        g_pan_acc_x -= dx * 120 / kPanPixelsPerNotch;
+        g_pan_cursor.x = clamp_coordinate(g_pan_cursor.x + dx, GetSystemMetrics(SM_CXSCREEN));
+    }
+    if (dy != 0) {
+        g_pan_acc_y += dy * 120 / kPanPixelsPerNotch;
+        g_pan_cursor.y = clamp_coordinate(g_pan_cursor.y + dy, GetSystemMetrics(SM_CYSCREEN));
+    }
+
+    if (dx != 0 || dy != 0) {
+        send_absolute_mouse_move(g_pan_cursor);
+    }
+}
+
+void on_pan_timer() {
+    if (!g_pan_active) {
+        return;
+    }
+    if (g_pan_target == nullptr || !IsWindow(g_pan_target)) {
+        end_pan_session();
+        return;
+    }
+
+    process_pan_accumulators();
+    if (g_pan_idle_ticks >= kPanIdleTicks) {
+        end_pan_session();
+        return;
+    }
+    ++g_pan_idle_ticks;
+}
+
 void zoom_by(int wheel_delta) {
     if (wheel_delta == 0) {
         return;
@@ -133,41 +271,6 @@ void zoom_by(int wheel_delta) {
     log_event(
         "zoom message sent target=" + std::to_string(reinterpret_cast<ULONG_PTR>(target_window))
         + " delta=" + std::to_string(wheel_delta));
-}
-
-void pan_by(int wheel_delta, bool horizontal) {
-    const int distance = zoompan::pan_pixels_for_delta(wheel_delta, kPanPixelsPerNotch);
-    log_event("pan distance=" + std::to_string(distance) + " horizontal=" + (horizontal ? "1" : "0"));
-    if (distance == 0) {
-        return;
-    }
-
-    POINT start{};
-    const HWND target_window = autocad_window_at_cursor(start);
-    if (target_window == nullptr) {
-        log_event("autocad window unavailable for pan");
-        return;
-    }
-
-    POINT target = start;
-    if (horizontal) {
-        target.x = clamp_coordinate(start.x + distance, GetSystemMetrics(SM_CXSCREEN));
-    } else {
-        target.y = clamp_coordinate(start.y - distance, GetSystemMetrics(SM_CYSCREEN));
-    }
-
-    SendMessage(target_window, WM_MBUTTONDOWN, MK_MBUTTON, point_to_lparam(start));
-    constexpr int steps = 12;
-    for (int step = 1; step <= steps; ++step) {
-        const POINT point{
-            start.x + (target.x - start.x) * step / steps,
-            start.y + (target.y - start.y) * step / steps,
-        };
-        SendMessage(target_window, WM_MOUSEMOVE, MK_MBUTTON, point_to_lparam(point));
-        Sleep(2);
-    }
-    SendMessage(target_window, WM_MBUTTONUP, 0, point_to_lparam(target));
-    log_event("pan messages sent target=" + std::to_string(reinterpret_cast<ULONG_PTR>(target_window)));
 }
 
 LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
@@ -190,11 +293,8 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
             const zoompan::GestureSample sample{autocad, control, injected, delta};
             const zoompan::GestureAction action = zoompan::classify_gesture(sample);
             if (action == zoompan::GestureAction::Pan) {
-                const UINT message = w_param == WM_MOUSEWHEEL
-                    ? kPanVerticalMessage
-                    : kPanHorizontalMessage;
                 log_event("pan requested");
-                PostMessage(g_window, message, 0, static_cast<LPARAM>(delta));
+                PostMessage(g_window, kPanMessage, w_param == WM_MOUSEHWHEEL ? 1 : 0, static_cast<LPARAM>(delta));
                 return 1;
             }
             if (action == zoompan::GestureAction::Zoom) {
@@ -240,20 +340,28 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
     case WM_COMMAND:
         if (LOWORD(w_param) == kToggleButtonId) {
             g_enabled = !g_enabled;
+            if (!g_enabled) {
+                end_pan_session();
+            }
             SetWindowTextW(GetDlgItem(window, kToggleButtonId), g_enabled ? L"Désactiver" : L"Activer");
             return 0;
         }
         break;
-    case kPanVerticalMessage:
-        pan_by(static_cast<int>(l_param), false);
-        return 0;
-    case kPanHorizontalMessage:
-        pan_by(static_cast<int>(l_param), true);
+    case kPanMessage:
+        queue_pan(static_cast<int>(l_param), w_param != 0);
         return 0;
     case kZoomMessage:
+        end_pan_session();
         zoom_by(static_cast<int>(l_param));
         return 0;
+    case WM_TIMER:
+        if (w_param == kPanTimerId) {
+            on_pan_timer();
+            return 0;
+        }
+        break;
     case WM_DESTROY:
+        end_pan_session();
         PostQuitMessage(0);
         return 0;
     default:
@@ -310,6 +418,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
         DispatchMessageW(&message);
     }
 
+    end_pan_session();
     UnhookWindowsHookEx(g_mouse_hook);
     g_mouse_hook = nullptr;
     g_window = nullptr;

@@ -15,11 +15,7 @@ int pan_pixels_for_delta(int wheel_delta, int pixels_per_notch) {
         return 0;
     }
 
-    const long long pixels = static_cast<long long>(wheel_delta) * pixels_per_notch / 120;
-    if (pixels == 0) {
-        return wheel_delta > 0 ? 1 : -1;
-    }
-    return static_cast<int>(pixels);
+    return static_cast<int>(static_cast<long long>(wheel_delta) * pixels_per_notch / 120);
 }
 
 }
