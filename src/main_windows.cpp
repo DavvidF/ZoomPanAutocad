@@ -13,8 +13,10 @@ constexpr int kToggleButtonId = 1001;
 constexpr int kPanPixelsPerNotch = 36;
 constexpr UINT kPanVerticalMessage = WM_APP + 1;
 constexpr UINT kPanHorizontalMessage = WM_APP + 2;
+constexpr UINT kZoomMessage = WM_APP + 3;
 
 HWND g_window = nullptr;
+HWND g_autocad_window = nullptr;
 HHOOK g_mouse_hook = nullptr;
 bool g_enabled = true;
 
@@ -71,14 +73,21 @@ bool is_autocad_lt_foreground() {
         name = name.substr(separator + 1);
     }
 
-    return CompareStringOrdinal(name.c_str(), -1, L"acadlt.exe", -1, TRUE) == CSTR_EQUAL;
+    if (CompareStringOrdinal(name.c_str(), -1, L"acadlt.exe", -1, TRUE) == CSTR_EQUAL) {
+        g_autocad_window = foreground;
+        return true;
+    }
+    return false;
 }
 
-void send_middle_button(DWORD flags) {
-    INPUT input{};
-    input.type = INPUT_MOUSE;
-    input.mi.dwFlags = flags;
-    SendInput(1, &input, sizeof(input));
+bool autocad_window_valid() {
+    return g_autocad_window != nullptr
+        && IsWindow(g_autocad_window)
+        && GetForegroundWindow() == g_autocad_window;
+}
+
+LPARAM point_to_lparam(const POINT& point) {
+    return MAKELPARAM(point.x, point.y);
 }
 
 int clamp_coordinate(int value, int maximum) {
@@ -86,10 +95,25 @@ int clamp_coordinate(int value, int maximum) {
     return std::clamp(value, 0, upper);
 }
 
+void zoom_by(int wheel_delta) {
+    if (wheel_delta == 0 || !autocad_window_valid()) {
+        return;
+    }
+
+    POINT cursor{};
+    if (!GetCursorPos(&cursor)) {
+        return;
+    }
+
+    const WPARAM wheel_data = MAKEWPARAM(0, static_cast<WORD>(wheel_delta));
+    SendMessage(g_autocad_window, WM_MOUSEWHEEL, wheel_data, point_to_lparam(cursor));
+    log_event("zoom message sent delta=" + std::to_string(wheel_delta));
+}
+
 void pan_by(int wheel_delta, bool horizontal) {
     const int distance = zoompan::pan_pixels_for_delta(wheel_delta, kPanPixelsPerNotch);
     log_event("pan distance=" + std::to_string(distance) + " horizontal=" + (horizontal ? "1" : "0"));
-    if (distance == 0) {
+    if (distance == 0 || !autocad_window_valid()) {
         return;
     }
 
@@ -105,15 +129,18 @@ void pan_by(int wheel_delta, bool horizontal) {
         target.y = clamp_coordinate(start.y - distance, GetSystemMetrics(SM_CYSCREEN));
     }
 
-    send_middle_button(MOUSEEVENTF_MIDDLEDOWN);
-    constexpr int steps = 8;
+    SendMessage(g_autocad_window, WM_MBUTTONDOWN, MK_MBUTTON, point_to_lparam(start));
+    constexpr int steps = 12;
     for (int step = 1; step <= steps; ++step) {
-        const int x = start.x + (target.x - start.x) * step / steps;
-        const int y = start.y + (target.y - start.y) * step / steps;
-        SetCursorPos(x, y);
-        Sleep(1);
+        const POINT point{
+            start.x + (target.x - start.x) * step / steps,
+            start.y + (target.y - start.y) * step / steps,
+        };
+        SendMessage(g_autocad_window, WM_MOUSEMOVE, MK_MBUTTON, point_to_lparam(point));
+        Sleep(2);
     }
-    send_middle_button(MOUSEEVENTF_MIDDLEUP);
+    SendMessage(g_autocad_window, WM_MBUTTONUP, 0, point_to_lparam(target));
+    log_event("pan messages sent");
 }
 
 LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
@@ -142,7 +169,9 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
                 return 1;
             }
             if (action == zoompan::GestureAction::Zoom) {
-                log_event("zoom passed through");
+                log_event("zoom requested");
+                PostMessage(g_window, kZoomMessage, 0, static_cast<LPARAM>(delta));
+                return 1;
             }
         }
     }
@@ -191,6 +220,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
         return 0;
     case kPanHorizontalMessage:
         pan_by(static_cast<int>(l_param), true);
+        return 0;
+    case kZoomMessage:
+        zoom_by(static_cast<int>(l_param));
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
