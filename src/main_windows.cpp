@@ -8,7 +8,7 @@
 namespace {
 
 constexpr wchar_t kWindowClass[] = L"ZoomPanAutocadWindow";
-constexpr wchar_t kWindowTitle[] = L"Zoom / Pan AutoCAD LT";
+constexpr wchar_t kWindowTitle[] = L"Zoom Pan Autocad";
 constexpr int kToggleButtonId = 1001;
 constexpr int kPanPixelsPerNotch = 36;
 constexpr int kPanMaxStep = 40;
@@ -19,6 +19,8 @@ constexpr UINT kZoomMessage = WM_APP + 2;
 constexpr UINT_PTR kPanTimerId = 1;
 
 HWND g_window = nullptr;
+HWND g_toggle_button = nullptr;
+HWND g_status_text = nullptr;
 HWND g_autocad_window = nullptr;
 HWND g_pan_target = nullptr;
 HHOOK g_mouse_hook = nullptr;
@@ -203,15 +205,15 @@ void process_pan_accumulators() {
 
     const int pixels_x = zoompan::pan_pixels_for_delta(g_pan_acc_x, kPanPixelsPerNotch);
     const int pixels_y = zoompan::pan_pixels_for_delta(g_pan_acc_y, kPanPixelsPerNotch);
-    const int dx = std::clamp(pixels_x, -kPanMaxStep, kPanMaxStep);
-    const int dy = std::clamp(-pixels_y, -kPanMaxStep, kPanMaxStep);
+    const int dx = std::clamp(-pixels_x, -kPanMaxStep, kPanMaxStep);
+    const int dy = std::clamp(pixels_y, -kPanMaxStep, kPanMaxStep);
 
     if (dx != 0) {
-        g_pan_acc_x -= dx * 120 / kPanPixelsPerNotch;
+        g_pan_acc_x += dx * 120 / kPanPixelsPerNotch;
         g_pan_cursor.x += dx;
     }
     if (dy != 0) {
-        g_pan_acc_y += dy * 120 / kPanPixelsPerNotch;
+        g_pan_acc_y -= dy * 120 / kPanPixelsPerNotch;
         g_pan_cursor.y += dy;
     }
 
@@ -295,9 +297,9 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
     switch (message) {
     case WM_CREATE: {
-        CreateWindowW(
+        g_toggle_button = CreateWindowW(
             L"BUTTON",
-            L"Désactiver",
+            L"Desactiver",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
             10,
             10,
@@ -319,6 +321,18 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
             nullptr,
             nullptr,
             nullptr);
+        g_status_text = CreateWindowW(
+            L"STATIC",
+            L"Statut : Actif",
+            WS_CHILD | WS_VISIBLE,
+            10,
+            85,
+            420,
+            20,
+            window,
+            nullptr,
+            nullptr,
+            nullptr);
         return 0;
     }
     case WM_COMMAND:
@@ -327,7 +341,12 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
             if (!g_enabled) {
                 end_pan_session();
             }
-            SetWindowTextW(GetDlgItem(window, kToggleButtonId), g_enabled ? L"Désactiver" : L"Activer");
+            if (g_toggle_button != nullptr) {
+                SetWindowTextW(g_toggle_button, g_enabled ? L"Desactiver" : L"Activer");
+            }
+            if (g_status_text != nullptr) {
+                SetWindowTextW(g_status_text, g_enabled ? L"Statut : Actif" : L"Statut : Inactif");
+            }
             return 0;
         }
         break;
@@ -377,7 +396,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         460,
-        120,
+        150,
         nullptr,
         nullptr,
         instance,

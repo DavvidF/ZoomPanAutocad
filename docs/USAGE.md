@@ -10,19 +10,38 @@
 ## Utilisation
 
 1. Lancer `ZoomPanAutocad.exe`.
-2. Vérifier que le bouton indique **Désactiver**, ce qui signifie que l’application est active.
+2. Vérifier que le bouton indique **Desactiver** et que le statut indique **Statut : Actif**.
 3. Placer AutoCAD LT au premier plan.
 4. Utiliser les gestes suivants :
    - **Zoom** : pincer à deux doigts, équivalent à **Ctrl + molette**.
    - **Déplacement** : glisser ou défiler à deux doigts sans **Maj** ni **Ctrl**, équivalent à **molette seule**.
+   - Les directions horizontal et vertical sont inversées.
 
 Avec une souris physique, **Ctrl + molette** zoome et **molette seule** déplace la vue. Le curseur physique reste immobile pendant le déplacement à deux doigts.
+
+Le bouton permet de passer de **Desactiver** à **Activer**, et le statut affiche **Statut : Actif** ou **Statut : Inactif**.
+
+## Démarrage automatique
+
+Après compilation, exécuter depuis PowerShell :
+
+```powershell
+.\scripts\Install-Startup.ps1 -ExePath "$PWD\build\Release\ZoomPanAutocad.exe"
+```
+
+Le raccourci est placé dans le dossier **Démarrage** Windows. À la prochaine ouverture de session, l’application sera lancée réduite et sera active quand AutoCAD LT apparaîtra.
+
+Pour supprimer le démarrage automatique :
+
+```powershell
+.\scripts\Install-Startup.ps1 -Uninstall
+```
 
 ## Dépannage
 
 - Si le déplacement ne fonctionne pas, vérifier que **Faire glisser deux doigts pour faire défiler** est activé dans **Paramètres → Bluetooth et appareils → Pavé tactile**.
 - Si le zoom ne fonctionne pas, vérifier que **Pincer pour zoomer** est activé et que AutoCAD LT est au premier plan.
-- Si l’application semble inactive, cliquer sur le bouton pour la réactiver.
+- Si l’application semble inactive, cliquer sur le bouton pour la réactiver et vérifier le statut affiché.
 
 ## Journal de diagnostic
 
