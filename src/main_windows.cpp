@@ -56,7 +56,8 @@ void send_middle_button(DWORD flags) {
 }
 
 int clamp_coordinate(int value, int maximum) {
-    return std::clamp(value, 0, std::max(0, maximum - 1));
+    const int upper = maximum > 0 ? maximum - 1 : 0;
+    return std::clamp(value, 0, upper);
 }
 
 void pan_by(int wheel_delta, bool horizontal) {
@@ -92,7 +93,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
     if (code == HC_ACTION && g_enabled && g_window != nullptr) {
         const auto* info = reinterpret_cast<MSLLHOOKSTRUCT*>(l_param);
         const bool injected = (info->flags & LLMHF_INJECTED) != 0;
-        const bool wheel = info->message == WM_MOUSEWHEEL || info->message == WM_MOUSEHWHEEL;
+        const bool wheel = w_param == WM_MOUSEWHEEL || w_param == WM_MOUSEHWHEEL;
 
         if (!injected && wheel) {
             const int delta = static_cast<short>(HIWORD(info->mouseData));
@@ -104,7 +105,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
             };
 
             if (zoompan::classify_gesture(sample) == zoompan::GestureAction::Pan) {
-                const UINT message = info->message == WM_MOUSEWHEEL
+                const UINT message = w_param == WM_MOUSEWHEEL
                     ? kPanVerticalMessage
                     : kPanHorizontalMessage;
                 PostMessage(g_window, message, 0, static_cast<LPARAM>(delta));
@@ -128,7 +129,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
             180,
             30,
             window,
-            reinterpret_cast<HMENU>(kToggleButtonId),
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kToggleButtonId)),
             nullptr,
             nullptr);
         CreateWindowW(

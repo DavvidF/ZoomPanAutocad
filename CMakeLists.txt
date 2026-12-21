@@ -7,7 +7,7 @@ target_compile_features(gesture_engine PUBLIC cxx_std_17)
 
 if(WIN32)
     add_executable(ZoomPanAutocad WIN32 src/main_windows.cpp)
-    target_compile_definitions(ZoomPanAutocad PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN)
+    target_compile_definitions(ZoomPanAutocad PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(ZoomPanAutocad PRIVATE gesture_engine user32)
 endif()
 
