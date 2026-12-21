@@ -18,6 +18,32 @@ HWND g_window = nullptr;
 HHOOK g_mouse_hook = nullptr;
 bool g_enabled = true;
 
+void log_event(const std::string& text) {
+    wchar_t temp_path[MAX_PATH]{};
+    const DWORD length = GetTempPathW(MAX_PATH, temp_path);
+    if (length == 0 || length >= MAX_PATH) {
+        return;
+    }
+
+    const std::wstring path = std::wstring(temp_path) + L"ZoomPanAutocad.log";
+    HANDLE file = CreateFileW(
+        path.c_str(),
+        FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+
+    const std::string line = text + "\r\n";
+    DWORD written = 0;
+    WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+    CloseHandle(file);
+}
+
 bool is_autocad_lt_foreground() {
     const HWND foreground = GetForegroundWindow();
     if (foreground == nullptr) {
@@ -62,6 +88,7 @@ int clamp_coordinate(int value, int maximum) {
 
 void pan_by(int wheel_delta, bool horizontal) {
     const int distance = zoompan::pan_pixels_for_delta(wheel_delta, kPanPixelsPerNotch);
+    log_event("pan distance=" + std::to_string(distance) + " horizontal=" + (horizontal ? "1" : "0"));
     if (distance == 0) {
         return;
     }
@@ -97,19 +124,25 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
 
         if (!injected && wheel) {
             const int delta = static_cast<short>(HIWORD(info->mouseData));
-            const zoompan::GestureSample sample{
-                is_autocad_lt_foreground(),
-                (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0,
-                injected,
-                delta,
-            };
+            const bool autocad = is_autocad_lt_foreground();
+            const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            log_event(
+                "wheel delta=" + std::to_string(delta)
+                + " autocad=" + (autocad ? "1" : "0")
+                + " shift=" + (shift ? "1" : "0"));
 
-            if (zoompan::classify_gesture(sample) == zoompan::GestureAction::Pan) {
+            const zoompan::GestureSample sample{autocad, shift, injected, delta};
+            const zoompan::GestureAction action = zoompan::classify_gesture(sample);
+            if (action == zoompan::GestureAction::Pan) {
                 const UINT message = w_param == WM_MOUSEWHEEL
                     ? kPanVerticalMessage
                     : kPanHorizontalMessage;
+                log_event("pan requested");
                 PostMessage(g_window, message, 0, static_cast<LPARAM>(delta));
                 return 1;
+            }
+            if (action == zoompan::GestureAction::Zoom) {
+                log_event("zoom passed through");
             }
         }
     }
@@ -205,6 +238,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show_command) {
         DestroyWindow(g_window);
         return 1;
     }
+    log_event("hook installed");
 
     ShowWindow(g_window, show_command);
     UpdateWindow(g_window);
