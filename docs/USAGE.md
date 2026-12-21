@@ -17,7 +17,7 @@
    - **Déplacement** : glisser ou défiler à deux doigts sans **Maj** ni **Ctrl**, équivalent à **molette seule**.
    - Les directions horizontal et vertical sont inversées.
 
-Avec une souris physique, **Ctrl + molette** zoome et **molette seule** déplace la vue. Le curseur physique reste immobile pendant le déplacement à deux doigts.
+Avec une souris physique, **Ctrl + molette** zoome et **molette seule** déplace la vue. L’application ne simule pas la touche Ctrl ; les événements Ctrl du pincement sont générés nativement par Windows. Le curseur physique reste immobile pendant le déplacement à deux doigts.
 
 Le bouton permet de passer de **Desactiver** à **Activer**, et le statut affiche **Statut : Actif** ou **Statut : Inactif**.
 

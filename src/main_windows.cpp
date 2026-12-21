@@ -240,25 +240,6 @@ void on_pan_timer() {
     ++g_pan_idle_ticks;
 }
 
-void zoom_by(int wheel_delta) {
-    if (wheel_delta == 0) {
-        return;
-    }
-
-    POINT cursor{};
-    const HWND target_window = autocad_window_at_cursor(cursor);
-    if (target_window == nullptr) {
-        log_event("autocad window unavailable for zoom");
-        return;
-    }
-
-    const WPARAM wheel_data = MAKEWPARAM(0, static_cast<WORD>(wheel_delta));
-    SendMessage(target_window, WM_MOUSEWHEEL, wheel_data, point_to_lparam(cursor));
-    log_event(
-        "zoom message sent target=" + std::to_string(reinterpret_cast<ULONG_PTR>(target_window))
-        + " delta=" + std::to_string(wheel_delta));
-}
-
 LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
     if (code == HC_ACTION && g_enabled && g_window != nullptr) {
         const auto* info = reinterpret_cast<MSLLHOOKSTRUCT*>(l_param);
@@ -284,9 +265,8 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
                 return 1;
             }
             if (action == zoompan::GestureAction::Zoom) {
-                log_event("zoom requested");
-                PostMessage(g_window, kZoomMessage, 0, static_cast<LPARAM>(delta));
-                return 1;
+                log_event("zoom passed through");
+                PostMessage(g_window, kZoomMessage, 0, 0);
             }
         }
     }
@@ -355,7 +335,6 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
         return 0;
     case kZoomMessage:
         end_pan_session();
-        zoom_by(static_cast<int>(l_param));
         return 0;
     case WM_TIMER:
         if (w_param == kPanTimerId) {
