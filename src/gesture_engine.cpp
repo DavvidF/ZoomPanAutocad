@@ -7,15 +7,18 @@ GestureAction classify_gesture(const GestureSample& sample) {
         return GestureAction::None;
     }
 
-    return sample.shift_pressed ? GestureAction::Pan : GestureAction::Zoom;
+    return sample.control_pressed ? GestureAction::Zoom : GestureAction::Pan;
 }
 
 int pan_pixels_for_delta(int wheel_delta, int pixels_per_notch) {
-    if (pixels_per_notch <= 0) {
+    if (wheel_delta == 0 || pixels_per_notch <= 0) {
         return 0;
     }
 
     const long long pixels = static_cast<long long>(wheel_delta) * pixels_per_notch / 120;
+    if (pixels == 0) {
+        return wheel_delta > 0 ? 1 : -1;
+    }
     return static_cast<int>(pixels);
 }
 

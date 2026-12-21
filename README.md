@@ -4,14 +4,14 @@ Prototype d’application Windows pour AutoCAD LT 2026 avec un pavé tactile Pre
 
 ## Gestes
 
-- **Zoom** : défilement vertical à deux doigts, sans modificateur.
-- **Déplacement vertical** : **Maj + défilement vertical**.
-- **Déplacement horizontal** : **Maj + défilement horizontal**.
+- **Zoom** : pincer à deux doigts, équivalent à **Ctrl + molette**.
+- **Déplacement** : glisser ou défiler à deux doigts sans modificateur, équivalent à **molette seule**.
+- Avec une souris physique : **Ctrl + molette** pour le zoom et **molette seule** pour le déplacement.
 - Le bouton de la fenêtre permet d’activer ou de désactiver l’application.
 
 Consultez le [guide d’utilisation](docs/USAGE.md) pour l’installation, le dépannage et les limites.
 
-L’application utilise les messages Windows standard de molette. Elle ne capture pas les rapports HID bruts du pavé et ne reproduit pas tous les gestes du trackpad Mac. La rotation de vue n’est pas prise en charge.
+L’application utilise les messages Windows standard de molette et le modificateur Ctrl pour distinguer le pincement du déplacement. Elle ne capture pas les rapports HID bruts du pavé et ne reproduit pas tous les gestes du trackpad Mac. La rotation de vue n’est pas prise en charge.
 
 ## Compilation sous Windows
 

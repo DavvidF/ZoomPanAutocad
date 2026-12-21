@@ -125,13 +125,13 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM w_param, LPARAM l_param) {
         if (!injected && wheel) {
             const int delta = static_cast<short>(HIWORD(info->mouseData));
             const bool autocad = is_autocad_lt_foreground();
-            const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            const bool control = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             log_event(
                 "wheel delta=" + std::to_string(delta)
                 + " autocad=" + (autocad ? "1" : "0")
-                + " shift=" + (shift ? "1" : "0"));
+                + " control=" + (control ? "1" : "0"));
 
-            const zoompan::GestureSample sample{autocad, shift, injected, delta};
+            const zoompan::GestureSample sample{autocad, control, injected, delta};
             const zoompan::GestureAction action = zoompan::classify_gesture(sample);
             if (action == zoompan::GestureAction::Pan) {
                 const UINT message = w_param == WM_MOUSEWHEEL
@@ -167,7 +167,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l
             nullptr);
         CreateWindowW(
             L"STATIC",
-            L"Zoom : défilement à deux doigts. Pan : Maj + défilement.",
+            L"Zoom : pincer (Ctrl + molette). Pan : deux doigts / molette seule.",
             WS_CHILD | WS_VISIBLE,
             10,
             50,
